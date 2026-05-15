@@ -8,8 +8,8 @@ import {
   sendResendOTP,
   sendVerificationSuccessEmail,
 } from "@/lib/sendmail";
-import generateToken from "@/lib/jwt/generateToken";
-import { createCookie } from "@/lib/jwt/cookies";
+import { cookies } from "next/headers";
+import { generateToken } from "@/lib/auth";
 
 // ============================ REGISTER USER ============================
 
@@ -22,7 +22,6 @@ export const registerUser = async (req) => {
     const body = await req.json();
 
     const { name, email, password, c_password } = body;
-
 
     if (!name || !email || !password || !c_password) {
       return NextResponse.json(
@@ -45,16 +44,13 @@ export const registerUser = async (req) => {
       );
     }
 
-
     const hashedPassword = await bcrypt.hash(password, 10);
-
 
     const existingUser = await findUserByEmail(email);
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
 
     const otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-
 
     if (existingUser) {
       if (existingUser.isVerified) {
@@ -71,7 +67,6 @@ export const registerUser = async (req) => {
 
       await existingUser.save();
     } else {
-
       const newUser = new User({
         name,
         email,
@@ -83,7 +78,6 @@ export const registerUser = async (req) => {
 
       await newUser.save();
     }
-
 
     await sendOTPEmail({
       email,
@@ -131,7 +125,6 @@ export const verifyOTP = async (req) => {
     if (user.oneTimePassword !== otp) {
       return NextResponse.json({ error: "Invalid OTP" }, { status: 400 });
     }
-
 
     user.isVerified = true;
 
@@ -205,12 +198,14 @@ export const resendOTP = async (req) => {
 };
 
 export const login = async (req) => {
-
-  const body = await req.json();
   try {
+    await connectDB();
+
+    const body = await req.json();
     const { email, password } = body;
+
     if (!email || !password) {
-      return NextResponse.json(
+      return Response.json(
         { error: "All fields are required" },
         { status: 400 },
       );
@@ -219,39 +214,36 @@ export const login = async (req) => {
     const user = await findUserByEmail(email);
 
     if (!user) {
-      return NextResponse.json({ error: "user not found " }, { status: 400 });
+      return Response.json({ error: "User not found" }, { status: 404 });
     }
 
     if (!user.isVerified) {
-      return NextResponse.json(
+      return Response.json(
         { error: "Please verify your account first" },
-        { status: 400 },
+        { status: 403 },
       );
     }
-    const compare_pass = await bcrypt.compare(password, user.password);
 
-    if (!compare_pass) {
-      return NextResponse.json(
-        { error: "invalid credentials " },
-        { status: 400 },
-      );
+    const isMatch = await bcrypt.compare(password, user.password);
+
+    if (!isMatch) {
+      return Response.json({ error: "Invalid credentials" }, { status: 401 });
     }
 
     const token = await generateToken(user._id);
-    const usersave = await user.create({
-      token,
-      email : user.email,
-      password:user.password
-    })
-    createCookie();
-    return NextResponse.json(
-      {
-        message: "Login successful",
-        usersave,
-      },
-      { status: 200 },
-    );
+    console.log(token)
+
+    const cookieStore = await cookies();
+    cookieStore.set("token", token, {
+      httpOnly: true,
+      sameSite: "strict",
+      path: "/",
+    });
+
+    return Response.json({ message: "Login successful" }, { status: 200 });
   } catch (error) {
-    console.log(error);
+    console.log("Login error:", error);
+
+    return Response.json({ error: "Internal Server Error" }, { status: 500 });
   }
 };
